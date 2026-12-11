@@ -1,0 +1,18 @@
+import { DatabaseSync } from 'node:sqlite';
+import path from 'path';
+
+const db = new DatabaseSync(path.join(process.cwd(), 'finance.db'));
+db.exec('PRAGMA journal_mode = WAL');
+db.exec(`
+CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, connector TEXT, status TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS accounts (
+  id TEXT PRIMARY KEY, item_id TEXT, name TEXT, type TEXT, balance REAL, currency TEXT
+);
+CREATE TABLE IF NOT EXISTS transactions (
+  id TEXT PRIMARY KEY, account_id TEXT, date TEXT, description TEXT,
+  amount REAL, type TEXT, category TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date);
+`);
+
+export default db;
