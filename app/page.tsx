@@ -186,7 +186,7 @@ export default function Home() {
   const card = 'rounded-2xl border border-line bg-card';
 
   return (
-    <div className="mx-auto min-h-screen max-w-3xl px-4 pb-28 pt-5 sm:px-6">
+    <div className="mx-auto min-h-screen w-full max-w-3xl overflow-x-clip px-4 pb-28 pt-5 sm:px-6">
       {/* topo */}
       <header className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">
