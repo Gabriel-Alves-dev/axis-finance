@@ -5,13 +5,15 @@ import { COOKIE, verifySession } from '@/lib/session';
 // rotas que não exigem login
 const PUBLIC = ['/login', '/api/login', '/api/webhooks/pluggy'];
 
+const CRON_ROTAS = ['/api/sync', '/api/ai/categorize', '/api/ai/summary'];
+
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   if (PUBLIC.some((p) => pathname === p || pathname.startsWith(p + '/'))) return NextResponse.next();
 
-  // sincronização agendada (cron da VPS) usa um token próprio
+  // tarefas agendadas (cron da VPS) usam um token próprio
   const cron = process.env.CRON_TOKEN;
-  if (pathname === '/api/sync' && cron && req.headers.get('x-cron-token') === cron) return NextResponse.next();
+  if (CRON_ROTAS.includes(pathname) && cron && req.headers.get('x-cron-token') === cron) return NextResponse.next();
 
   if (await verifySession(req.cookies.get(COOKIE)?.value)) return NextResponse.next();
 

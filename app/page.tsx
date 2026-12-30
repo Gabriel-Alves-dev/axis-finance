@@ -3,6 +3,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 
 // o widget usa `window` ao importar, então só carrega no navegador
+import Hoje from './_components/Hoje';
+import Metas from './_components/Metas';
+
 const PluggyConnect = dynamic(() => import('react-pluggy-connect').then((m) => m.PluggyConnect), { ssr: false });
 
 type Account = { id: string; name: string; type: string; balance: number; currency: string };
@@ -97,7 +100,7 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [mes, setMes] = useState('todos');
-  const [aba, setAba] = useState<'resumo' | 'transacoes'>('resumo');
+  const [aba, setAba] = useState<'hoje' | 'metas' | 'resumo' | 'transacoes'>('hoje');
   const [budgets, setBudgets] = useState<Record<string, number>>({});
   const [menu, setMenu] = useState(false);
   const [senhaModal, setSenhaModal] = useState(false);
@@ -220,6 +223,7 @@ export default function Home() {
       </header>
 
       {/* período */}
+      {(aba === 'resumo' || aba === 'transacoes') && (
       <div className="no-scrollbar -mx-4 mt-5 flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:px-0">
         {[['todos', 'Tudo'], ...meses.map((m) => [m, nomeMes(m)])].map(([k, label]) => (
           <button
@@ -233,6 +237,7 @@ export default function Home() {
           </button>
         ))}
       </div>
+      )}
 
       {/* saldo */}
       <section className="fade-up mt-4 overflow-hidden rounded-3xl border border-line bg-gradient-to-br from-[#1a2147] via-card to-card p-5">
@@ -266,22 +271,27 @@ export default function Home() {
       </section>
 
       {/* abas */}
-      <div className="mt-5 grid grid-cols-2 rounded-2xl border border-line bg-card p-1">
+      <div className="mt-5 grid grid-cols-4 rounded-2xl border border-line bg-card p-1">
         {(
           [
+            ['hoje', 'Hoje'],
+            ['metas', 'Metas'],
             ['resumo', 'Resumo'],
-            ['transacoes', 'Transações'],
+            ['transacoes', 'Extrato'],
           ] as const
         ).map(([k, label]) => (
           <button
             key={k}
             onClick={() => setAba(k)}
-            className={`rounded-xl py-2.5 text-sm transition ${aba === k ? 'bg-card-2 font-medium text-white' : 'text-white/50'}`}
+            className={`rounded-xl py-2.5 text-[13px] transition ${aba === k ? 'bg-card-2 font-medium text-white' : 'text-white/50'}`}
           >
             {label}
           </button>
         ))}
       </div>
+
+      {aba === 'hoje' && <Hoje nomeCategoria={(c) => cat(c)[0]} onCategorizou={load} />}
+      {aba === 'metas' && <Metas />}
 
       {aba === 'resumo' && (
         <div className="fade-up mt-5 space-y-6">
