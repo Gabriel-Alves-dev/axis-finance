@@ -3,8 +3,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 
 // o widget usa `window` ao importar, então só carrega no navegador
+import { CATEGORIAS } from '@/lib/categorias';
 import Hoje from './_components/Hoje';
 import Metas from './_components/Metas';
+import Chat from './_components/Chat';
 
 const PluggyConnect = dynamic(() => import('react-pluggy-connect').then((m) => m.PluggyConnect), { ssr: false });
 
@@ -15,54 +17,6 @@ const TIPO: Record<string, string> = { BANK: 'Conta', CREDIT: 'Cartão' };
 // transferências entre as próprias contas não são receita nem gasto
 const INTERNA = new Set(['Same person transfer']);
 
-// categorias do Pluggy (inglês) -> rótulo em português + ícone
-const CATEGORIAS: Record<string, [string, string]> = {
-  Shopping: ['Compras', '🛍️'],
-  'Eating out': ['Restaurantes', '🍽️'],
-  Services: ['Serviços', '🧾'],
-  'Gas stations': ['Combustível', '⛽'],
-  'Taxi and ride-hailing': ['Transporte app', '🚕'],
-  'Health insurance': ['Plano de saúde', '🩺'],
-  Groceries: ['Mercado', '🛒'],
-  'Credit card payment': ['Fatura do cartão', '💳'],
-  'Food delivery': ['Delivery', '🛵'],
-  Clothing: ['Roupas', '👕'],
-  Travel: ['Viagem', '✈️'],
-  Telecommunications: ['Telefonia', '📱'],
-  'Transfer - PIX': ['PIX', '⚡'],
-  Internet: ['Internet', '🌐'],
-  Loans: ['Empréstimos', '🏦'],
-  'Loans and financing': ['Financiamentos', '🏦'],
-  Gambling: ['Apostas', '🎲'],
-  Pharmacy: ['Farmácia', '💊'],
-  Transfers: ['Transferências', '🔁'],
-  'Transfer - Bank Slip': ['Boleto', '📄'],
-  'Music streaming': ['Streaming', '🎧'],
-  Accomodation: ['Hospedagem', '🏨'],
-  Tickets: ['Ingressos', '🎟️'],
-  'Food and drinks': ['Alimentação', '🥤'],
-  'Third party transfer - Debit Card': ['Débito', '💳'],
-  'Third party transfer - PIX': ['PIX recebido', '⚡'],
-  University: ['Faculdade', '🎓'],
-  Education: ['Educação', '📚'],
-  Parking: ['Estacionamento', '🅿️'],
-  'Vehicle maintenance': ['Veículo', '🔧'],
-  'Digital services': ['Serviços digitais', '💻'],
-  Gaming: ['Games', '🎮'],
-  Electronics: ['Eletrônicos', '🔌'],
-  'Tolls and in vehicle payment': ['Pedágio', '🛣️'],
-  'Transfer - Cash': ['Dinheiro', '💵'],
-  Housing: ['Moradia', '🏠'],
-  Healthcare: ['Saúde', '🩺'],
-  Leisure: ['Lazer', '🎉'],
-  Bookstore: ['Livraria', '📖'],
-  Automotive: ['Automotivo', '🚗'],
-  Insurance: ['Seguros', '🛡️'],
-  Salary: ['Salário', '💼'],
-  'Proceeds interests and dividends': ['Rendimentos', '📈'],
-  'Tax on financial operations': ['IOF', '🧮'],
-  'Same person transfer': ['Entre contas', '↔️'],
-};
 const cat = (c: string | null): [string, string] => CATEGORIAS[c ?? ''] ?? [c ?? 'Sem categoria', '•'];
 
 const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -100,7 +54,7 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [mes, setMes] = useState('todos');
-  const [aba, setAba] = useState<'hoje' | 'metas' | 'resumo' | 'transacoes'>('hoje');
+  const [aba, setAba] = useState<'hoje' | 'metas' | 'ia' | 'resumo' | 'transacoes'>('hoje');
   const [budgets, setBudgets] = useState<Record<string, number>>({});
   const [menu, setMenu] = useState(false);
   const [senhaModal, setSenhaModal] = useState(false);
@@ -240,7 +194,7 @@ export default function Home() {
       )}
 
       {/* saldo */}
-      <section className="fade-up mt-4 overflow-hidden rounded-3xl border border-line bg-gradient-to-br from-[#1a2147] via-card to-card p-5">
+      <section className={`fade-up mt-4 overflow-hidden rounded-3xl border border-line bg-gradient-to-br from-[#1a2147] via-card to-card p-5 ${aba === 'ia' ? 'hidden' : ''}`}>
         <p className="text-sm text-white/50">Saldo total</p>
         {loading ? (
           <div className="mt-2 h-10 w-48 animate-pulse rounded-lg bg-white/10" />
@@ -271,11 +225,12 @@ export default function Home() {
       </section>
 
       {/* abas */}
-      <div className="mt-5 grid grid-cols-4 rounded-2xl border border-line bg-card p-1">
+      <div className="mt-5 grid grid-cols-5 rounded-2xl border border-line bg-card p-1">
         {(
           [
             ['hoje', 'Hoje'],
             ['metas', 'Metas'],
+            ['ia', 'IA'],
             ['resumo', 'Resumo'],
             ['transacoes', 'Extrato'],
           ] as const
@@ -292,6 +247,7 @@ export default function Home() {
 
       {aba === 'hoje' && <Hoje nomeCategoria={(c) => cat(c)[0]} onCategorizou={load} />}
       {aba === 'metas' && <Metas />}
+      {aba === 'ia' && <Chat onMudou={load} />}
 
       {aba === 'resumo' && (
         <div className="fade-up mt-5 space-y-6">
