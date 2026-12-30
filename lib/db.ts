@@ -1,7 +1,7 @@
-import { DatabaseSync } from 'node:sqlite';
+﻿import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
 
-const db = new DatabaseSync(path.join(process.cwd(), 'finance.db'));
+const db = new DatabaseSync(process.env.DB_PATH ?? path.join(process.cwd(), 'finance.db'));
 db.exec('PRAGMA journal_mode = WAL');
 db.exec(`
 CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, connector TEXT, status TEXT, updated_at TEXT);
