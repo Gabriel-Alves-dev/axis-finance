@@ -350,7 +350,10 @@ export default function Home() {
                         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-card-2 text-base">{emoji}</span>
                         <div className="min-w-0">
                           <p className="truncate text-sm font-medium">{limpaDescricao(t.description)}</p>
-                          <p className="text-xs text-white/40">{nome}</p>
+                          <p className="text-xs text-white/40">
+                            {nome}
+                            {t.id.startsWith('manual-') ? ' · manual' : ''}
+                          </p>
                         </div>
                       </div>
                       <p className={`num shrink-0 text-sm font-medium ${t.amount < 0 ? 'text-white' : 'text-up'}`}>

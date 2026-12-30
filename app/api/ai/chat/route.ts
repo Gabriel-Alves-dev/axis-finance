@@ -1,6 +1,7 @@
 import db from '@/lib/db';
 import { CATEGORIAS } from '@/lib/categorias';
-import { IaIndisponivel, chamarComTools, type ChatMsg } from '@/lib/ai';
+import { randomUUID } from 'node:crypto';
+import { IaIndisponivel, chamarComTools, type ChatMsg, type ContentPart } from '@/lib/ai';
 import { INTERNA, agora, chave, limpa, listarMetas, loadTxs, painel } from '@/lib/insights';
 
 const semAcento = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
@@ -28,6 +29,20 @@ const TOOLS = [
   ),
   fn('definir_orcamento', 'Define o limite mensal de uma categoria. limite 0 remove o orçamento.', { categoria: { type: 'string' }, limite: { type: 'number' } }, ['categoria', 'limite']),
   fn('criar_meta', 'Cria uma meta de economia.', { nome: { type: 'string' }, valor: { type: 'number' }, prazo: { type: 'string', description: 'YYYY-MM-DD' }, guardado: { type: 'number' } }, ['nome', 'valor', 'prazo']),
+  fn(
+    'registrar_gasto_manual',
+    'Lança um gasto (ou entrada) que o banco não mostra, por exemplo dinheiro em espécie ou comprovante. Só funciona com confirmado=true, e isso só vale depois que o usuário viu o que você leu e respondeu aprovando.',
+    {
+      descricao: { type: 'string', description: 'estabelecimento ou motivo' },
+      valor: { type: 'number', description: 'sempre positivo' },
+      data: { type: 'string', description: 'YYYY-MM-DD' },
+      categoria: { type: 'string' },
+      tipo: { type: 'string', enum: ['gasto', 'entrada'], description: 'padrão: gasto' },
+      confirmado: { type: 'boolean' },
+    },
+    ['descricao', 'valor', 'data', 'categoria'],
+  ),
+  fn('remover_gasto_manual', 'Remove um lançamento manual feito por este chat (nunca transações do banco). Informe o texto da descrição.', { texto: { type: 'string' } }, ['texto']),
   fn('guardar_na_meta', 'Soma um valor guardado a uma meta existente (procura pelo nome).', { nome: { type: 'string' }, valor: { type: 'number' } }, ['nome', 'valor']),
 ];
 
@@ -44,7 +59,8 @@ Você tem ferramentas para consultar e alterar os dados reais dele. Regras:
 - Para mudar categoria, primeiro use buscar_transacoes se não souber exatamente o que o usuário quer atingir; descreva o que mudou depois.
 - Se o pedido do usuário for claro, EXECUTE com a ferramenta, sem pedir confirmação. Pergunte antes só se o pedido for ambíguo ou se a ferramenta devolver precisaConfirmar (use confirmado=true apenas após o usuário aprovar).
 - Use apenas categorias existentes. Só crie categoria nova se o usuário pedir explicitamente. A categoria "Entre contas" é ignorada nos totais (use para transferências entre contas dele).
-- Você não apaga nada. Se pedirem para apagar metas ou dados, diga que isso é feito pela tela.
+- Você pode receber fotos e PDFs (nota fiscal, comprovante, fatura, boleto, contrato). Descreva em poucas linhas o que leu (estabelecimento, valor, data) e, se for um gasto que o banco não mostra, proponha lançar com registrar_gasto_manual. NUNCA lance na mesma resposta em que o anexo chegou: mostre a leitura, pergunte se está certo e só lance depois que o usuário aprovar (confirmado=true). Se o valor ou a data estiverem ilegíveis, pergunte em vez de chutar. Antes de lançar, confira com buscar_transacoes se o mesmo gasto já não veio do banco (mesmo valor e data próxima) para não duplicar.
+- Lançamentos manuais (os que foram lançados por este chat, marcados "manual") PODEM ser removidos: quando o usuário pedir para desfazer ou remover um deles, chame remover_gasto_manual com um trecho da descrição. Só recuse (dizendo que é pela tela) se o pedido for apagar metas ou transações que vieram do banco.
 Categorias disponíveis: ${lista}.`;
 };
 
@@ -52,7 +68,7 @@ type Args = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const num = (v: unknown) => Number(v) || 0;
 
-function executar(nome: string, a: Args): { dados: unknown; acao?: string; mudou?: boolean } {
+function executar(nome: string, a: Args, contexto: { temAnexo: boolean }): { dados: unknown; acao?: string; mudou?: boolean } {
   const { mes: mesAtual } = agora();
   switch (nome) {
     case 'ver_painel': {
@@ -109,6 +125,38 @@ function executar(nome: string, a: Args): { dados: unknown; acao?: string; mudou
       db.prepare('INSERT INTO goals (name, target, saved, deadline, created_at) VALUES (?,?,?,?,?)').run(str(a.nome).trim(), valor, Math.max(num(a.guardado), 0), str(a.prazo), new Date().toISOString());
       return { dados: { ok: true }, acao: `Meta criada: ${str(a.nome).trim()} (R$ ${valor} até ${str(a.prazo)})`, mudou: true };
     }
+    case 'registrar_gasto_manual': {
+      const valor = Math.abs(num(a.valor));
+      const cat = resolveCategoria(str(a.categoria));
+      const data = str(a.data);
+      if (!str(a.descricao).trim() || valor <= 0 || !cat || !/^\d{4}-\d{2}-\d{2}$/.test(data)) {
+        return { dados: { erro: 'Preciso de descrição, valor, data (YYYY-MM-DD) e uma categoria existente.' } };
+      }
+      const entrada = str(a.tipo) === 'entrada';
+      const resumo = { descricao: str(a.descricao).trim(), valor, data, categoria: rotulo(cat), tipo: entrada ? 'entrada' : 'gasto' };
+      // só aceita a confirmação se o usuário respondeu depois de ver a leitura (sem anexo novo na mensagem)
+      if (a.confirmado !== true || contexto.temAnexo) {
+        return { dados: { precisaConfirmar: true, ...resumo, mensagem: 'Mostre estes dados ao usuário e pergunte se pode lançar. Não diga que já lançou.' } };
+      }
+      db.prepare('INSERT INTO transactions (id, account_id, date, description, amount, type, category) VALUES (?,?,?,?,?,?,?)').run(
+        `manual-${randomUUID()}`,
+        'manual',
+        `${data}T12:00:00.000Z`,
+        resumo.descricao,
+        entrada ? valor : -valor,
+        entrada ? 'CREDIT' : 'DEBIT',
+        cat,
+      );
+      return { dados: { ok: true }, acao: `Lançado: ${resumo.descricao} · R$ ${valor.toFixed(2)} · ${resumo.categoria}`, mudou: true };
+    }
+    case 'remover_gasto_manual': {
+      const alvo = semAcento(str(a.texto));
+      const achadas = (db.prepare("SELECT id, description, amount FROM transactions WHERE id LIKE 'manual-%'").all() as { id: string; description: string; amount: number }[]).filter((t) => alvo.length >= 3 && semAcento(t.description).includes(alvo));
+      if (achadas.length !== 1) return { dados: { erro: achadas.length ? 'Mais de um lançamento manual combina; seja mais específico.' : 'Nenhum lançamento manual encontrado.', manuais: (db.prepare("SELECT description, amount FROM transactions WHERE id LIKE 'manual-%' ORDER BY date DESC LIMIT 10").all() as { description: string; amount: number }[]) } };
+      db.prepare('DELETE FROM transactions WHERE id=?').run(achadas[0].id);
+      db.prepare('DELETE FROM tx_category WHERE tx_id=?').run(achadas[0].id);
+      return { dados: { ok: true }, acao: `Lançamento manual removido: ${achadas[0].description}`, mudou: true };
+    }
     case 'guardar_na_meta': {
       const achadas = listarMetas().filter((m) => semAcento(m.name).includes(semAcento(str(a.nome))));
       if (achadas.length !== 1) return { dados: { erro: achadas.length ? 'Mais de uma meta combina; seja mais específico.' : 'Meta não encontrada.', metas: listarMetas().map((m) => m.name) } };
@@ -128,6 +176,21 @@ export async function POST(req: Request) {
     .map((m: { role: 'user' | 'assistant'; content: string }) => ({ role: m.role, content: m.content.slice(0, 2000) }));
   if (historico.at(-1)?.role !== 'user') return Response.json({ error: 'Mensagem vazia.' }, { status: 400 });
 
+  // anexos valem só para a última mensagem (imagem como data URL, PDF em base64)
+  const partes: ContentPart[] = [];
+  const anexos: { type?: string; name?: string; data?: string }[] = Array.isArray(body.attachments) ? body.attachments.slice(0, 3) : [];
+  for (const x of anexos) {
+    if (typeof x.data !== 'string' || x.data.length > 6_000_000) return Response.json({ error: 'Arquivo grande demais (máx. ~4 MB).' }, { status: 413 });
+    if (x.type === 'image' && /^data:image\/(jpeg|png|webp);base64,/.test(x.data)) partes.push({ type: 'image_url', image_url: { url: x.data } });
+    else if (x.type === 'pdf') partes.push({ type: 'file', file: { filename: (x.name ?? 'documento.pdf').slice(0, 80), file_data: `data:application/pdf;base64,${x.data.replace(/^data:application\/pdf;base64,/, '')}` } });
+    else return Response.json({ error: 'Tipo de arquivo não suportado (use foto ou PDF).' }, { status: 415 });
+  }
+  const contexto = { temAnexo: partes.length > 0 };
+  if (contexto.temAnexo) {
+    const ultimo = historico[historico.length - 1];
+    historico[historico.length - 1] = { role: 'user', content: [{ type: 'text', text: String(ultimo.content || 'Veja este anexo.') }, ...partes] };
+  }
+
   const msgs: ChatMsg[] = [{ role: 'system', content: SYSTEM() }, ...historico];
   const acoes: string[] = [];
   let mudou = false;
@@ -135,13 +198,13 @@ export async function POST(req: Request) {
     for (let i = 0; i < 6; i++) {
       const m = await chamarComTools(msgs, TOOLS);
       msgs.push({ role: 'assistant', content: m.content ?? null, tool_calls: m.tool_calls });
-      if (!m.tool_calls?.length) return Response.json({ reply: (m.content ?? '').replace(/\*\*/g, ''), acoes, mudou });
+      if (!m.tool_calls?.length) return Response.json({ reply: String(m.content ?? '').replace(/\*\*/g, ''), acoes, mudou });
       for (const c of m.tool_calls) {
         let args: Args = {};
         try {
           args = JSON.parse(c.function.arguments || '{}');
         } catch {}
-        const r = executar(c.function.name, args);
+        const r = executar(c.function.name, args, contexto);
         if (r.acao) acoes.push(r.acao);
         if (r.mudou) mudou = true;
         msgs.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify(r.dados) });
