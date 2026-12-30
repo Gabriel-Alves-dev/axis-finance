@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   id TEXT PRIMARY KEY, account_id TEXT, date TEXT, description TEXT,
   amount REAL, type TEXT, category TEXT
 );
+CREATE TABLE IF NOT EXISTS budgets (category TEXT PRIMARY KEY, monthly_limit REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date);
 `);
 

@@ -21,11 +21,27 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [mes, setMes] = useState('todos');
 
+  const [budgets, setBudgets] = useState<Record<string, number>>({});
+
   const load = useCallback(async () => {
-    const d = await fetch('/api/data').then((r) => r.json());
+    const [d, b] = await Promise.all([
+      fetch('/api/data').then((r) => r.json()),
+      fetch('/api/budgets').then((r) => r.json()),
+    ]);
     setAccounts(d.accounts);
     setTxs(d.transactions);
+    setBudgets(b);
   }, []);
+
+  async function setBudget(category: string, limit: number) {
+    await fetch('/api/budgets', { method: 'POST', body: JSON.stringify({ category, limit }) });
+    setBudgets((b) => {
+      const n = { ...b };
+      if (limit > 0) n[category] = limit;
+      else delete n[category];
+      return n;
+    });
+  }
   useEffect(() => {
     load();
   }, [load]);
@@ -46,6 +62,16 @@ export default function Home() {
   const reais = lista.filter((t) => !INTERNA.has(t.category ?? ''));
   const entradas = reais.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0);
   const saidas = reais.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0);
+
+  const porCategoria = Object.entries(
+    reais
+      .filter((t) => t.amount < 0)
+      .reduce<Record<string, number>>((acc, t) => {
+        const c = t.category ?? 'Sem categoria';
+        acc[c] = (acc[c] ?? 0) + -t.amount;
+        return acc;
+      }, {}),
+  ).sort((a, b) => b[1] - a[1]);
 
   return (
     <main className="mx-auto max-w-4xl space-y-6 p-6">
@@ -88,19 +114,60 @@ export default function Home() {
         ))}
       </section>
 
+      <div className="flex items-center gap-3">
+        <span className="text-sm opacity-60">Período</span>
+        <select value={mes} onChange={(e) => setMes(e.target.value)} className="rounded border px-2 py-1 text-sm">
+          <option value="todos">Todos os meses</option>
+          {meses.map((m) => (
+            <option key={m} value={m}>
+              {m.slice(5)}/{m.slice(0, 4)}
+            </option>
+          ))}
+        </select>
+        <span className="text-xs opacity-50">totais excluem transferências entre suas contas</span>
+      </div>
+
       <section>
-        <div className="mb-2 flex items-center gap-3">
-          <h2 className="font-medium">Transações</h2>
-          <select value={mes} onChange={(e) => setMes(e.target.value)} className="rounded border px-2 py-1 text-sm">
-            <option value="todos">Todos os meses</option>
-            {meses.map((m) => (
-              <option key={m} value={m}>
-                {m.slice(5)}/{m.slice(0, 4)}
-              </option>
-            ))}
-          </select>
-          <span className="text-xs opacity-50">totais excluem transferências entre suas contas</span>
-        </div>
+        <h2 className="mb-2 font-medium">Gastos por categoria</h2>
+        {mes === 'todos' && <p className="mb-2 text-xs opacity-50">Escolha um mês para comparar com o orçamento mensal.</p>}
+        {porCategoria.map(([cat, valor]) => {
+          const limite = budgets[cat];
+          const pct = limite && mes !== 'todos' ? (valor / limite) * 100 : null;
+          return (
+            <div key={cat} className="border-b py-1.5 text-sm">
+              <div className="flex items-center justify-between gap-3">
+                <span>{cat}</span>
+                <span className="flex items-center gap-2">
+                  <span className={pct !== null && pct > 100 ? 'text-red-600' : ''}>{brl(valor)}</span>
+                  <input
+                    key={`${cat}-${limite ?? ''}`}
+                    type="number"
+                    min="0"
+                    placeholder="orçamento"
+                    defaultValue={limite ?? ''}
+                    onBlur={(e) => {
+                      const v = Number(e.target.value) || 0;
+                      if (v !== (limite ?? 0)) setBudget(cat, v);
+                    }}
+                    className="w-24 rounded border bg-transparent px-1 py-0.5 text-right"
+                  />
+                </span>
+              </div>
+              {pct !== null && (
+                <div className="mt-1 h-1.5 w-full rounded bg-gray-700">
+                  <div
+                    className={`h-1.5 rounded ${pct > 100 ? 'bg-red-600' : pct > 80 ? 'bg-yellow-500' : 'bg-green-600'}`}
+                    style={{ width: `${Math.min(pct, 100)}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </section>
+
+      <section>
+        <h2 className="mb-2 font-medium">Transações</h2>
         {lista.map((t) => (
           <div key={t.id} className="flex justify-between border-b py-1.5 text-sm">
             <span>
