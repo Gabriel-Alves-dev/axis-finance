@@ -1,8 +1,8 @@
-import db from './db';
-import { pluggy } from './pluggy';
+﻿import db from './db';
+import { getPluggy } from './pluggy';
 
 export async function syncItem(itemId: string) {
-  const item = await pluggy.fetchItem(itemId);
+  const item = await getPluggy().fetchItem(itemId);
   db.prepare(
     `INSERT INTO items (id, connector, status, updated_at) VALUES (?,?,?,?)
      ON CONFLICT(id) DO UPDATE SET status=excluded.status, updated_at=excluded.updated_at`,
@@ -17,10 +17,10 @@ export async function syncItem(itemId: string) {
      ON CONFLICT(id) DO UPDATE SET description=excluded.description, amount=excluded.amount, category=excluded.category`,
   );
 
-  const accounts = await pluggy.fetchAccounts(itemId);
+  const accounts = await getPluggy().fetchAccounts(itemId);
   for (const acc of accounts.results) {
     upsertAcc.run(acc.id, itemId, acc.name, acc.type, acc.balance, acc.currencyCode);
-    const txs = await pluggy.fetchAllTransactions(acc.id);
+    const txs = await getPluggy().fetchAllTransactions(acc.id);
     db.exec('BEGIN');
     try {
       for (const t of txs) {

@@ -1,6 +1,6 @@
-import { pluggy } from '@/lib/pluggy';
+﻿import { getPluggy } from '@/lib/pluggy';
 
 export async function POST() {
-  const { accessToken } = await pluggy.createConnectToken();
+  const { accessToken } = await getPluggy().createConnectToken();
   return Response.json({ accessToken });
 }
