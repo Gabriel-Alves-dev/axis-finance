@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 
 // o widget usa `window` ao importar, então só carrega no navegador
@@ -12,16 +12,97 @@ const TIPO: Record<string, string> = { BANK: 'Conta', CREDIT: 'Cartão' };
 // transferências entre as próprias contas não são receita nem gasto
 const INTERNA = new Set(['Same person transfer']);
 
+// categorias do Pluggy (inglês) -> rótulo em português + ícone
+const CATEGORIAS: Record<string, [string, string]> = {
+  Shopping: ['Compras', '🛍️'],
+  'Eating out': ['Restaurantes', '🍽️'],
+  Services: ['Serviços', '🧾'],
+  'Gas stations': ['Combustível', '⛽'],
+  'Taxi and ride-hailing': ['Transporte app', '🚕'],
+  'Health insurance': ['Plano de saúde', '🩺'],
+  Groceries: ['Mercado', '🛒'],
+  'Credit card payment': ['Fatura do cartão', '💳'],
+  'Food delivery': ['Delivery', '🛵'],
+  Clothing: ['Roupas', '👕'],
+  Travel: ['Viagem', '✈️'],
+  Telecommunications: ['Telefonia', '📱'],
+  'Transfer - PIX': ['PIX', '⚡'],
+  Internet: ['Internet', '🌐'],
+  Loans: ['Empréstimos', '🏦'],
+  'Loans and financing': ['Financiamentos', '🏦'],
+  Gambling: ['Apostas', '🎲'],
+  Pharmacy: ['Farmácia', '💊'],
+  Transfers: ['Transferências', '🔁'],
+  'Transfer - Bank Slip': ['Boleto', '📄'],
+  'Music streaming': ['Streaming', '🎧'],
+  Accomodation: ['Hospedagem', '🏨'],
+  Tickets: ['Ingressos', '🎟️'],
+  'Food and drinks': ['Alimentação', '🥤'],
+  'Third party transfer - Debit Card': ['Débito', '💳'],
+  'Third party transfer - PIX': ['PIX recebido', '⚡'],
+  University: ['Faculdade', '🎓'],
+  Education: ['Educação', '📚'],
+  Parking: ['Estacionamento', '🅿️'],
+  'Vehicle maintenance': ['Veículo', '🔧'],
+  'Digital services': ['Serviços digitais', '💻'],
+  Gaming: ['Games', '🎮'],
+  Electronics: ['Eletrônicos', '🔌'],
+  'Tolls and in vehicle payment': ['Pedágio', '🛣️'],
+  'Transfer - Cash': ['Dinheiro', '💵'],
+  Housing: ['Moradia', '🏠'],
+  Healthcare: ['Saúde', '🩺'],
+  Leisure: ['Lazer', '🎉'],
+  Bookstore: ['Livraria', '📖'],
+  Automotive: ['Automotivo', '🚗'],
+  Insurance: ['Seguros', '🛡️'],
+  Salary: ['Salário', '💼'],
+  'Proceeds interests and dividends': ['Rendimentos', '📈'],
+  'Tax on financial operations': ['IOF', '🧮'],
+  'Same person transfer': ['Entre contas', '↔️'],
+};
+const cat = (c: string | null): [string, string] => CATEGORIAS[c ?? ''] ?? [c ?? 'Sem categoria', '•'];
+
 const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+const nomeMes = (m: string) => `${MESES[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
+
+function limpaDescricao(d: string) {
+  return d
+    .replace(/^DEBITO VISA ELECTRON BRASIL \d{2}\/\d{2}\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+function rotuloDia(iso: string) {
+  const d = new Date(iso);
+  const hoje = new Date();
+  const ontem = new Date();
+  ontem.setDate(hoje.getDate() - 1);
+  if (d.toDateString() === hoje.toDateString()) return 'Hoje';
+  if (d.toDateString() === ontem.toDateString()) return 'Ontem';
+  return d.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' });
+}
+
+function Icone({ d }: { d: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d={d} />
+    </svg>
+  );
+}
 
 export default function Home() {
   const [token, setToken] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [txs, setTxs] = useState<Tx[]>([]);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [mes, setMes] = useState('todos');
-
+  const [aba, setAba] = useState<'resumo' | 'transacoes'>('resumo');
   const [budgets, setBudgets] = useState<Record<string, number>>({});
+  const [menu, setMenu] = useState(false);
+  const [senhaModal, setSenhaModal] = useState(false);
+  const [senha, setSenha] = useState({ current: '', next: '' });
+  const [senhaMsg, setSenhaMsg] = useState<{ ok: boolean; texto: string } | null>(null);
 
   const load = useCallback(async () => {
     const [rd, rb] = await Promise.all([fetch('/api/data'), fetch('/api/budgets')]);
@@ -33,7 +114,11 @@ export default function Home() {
     setAccounts(d.accounts);
     setTxs(d.transactions);
     setBudgets(b);
+    setLoading(false);
   }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
 
   async function setBudget(category: string, limit: number) {
     await fetch('/api/budgets', { method: 'POST', body: JSON.stringify({ category, limit }) });
@@ -44,23 +129,19 @@ export default function Home() {
       return n;
     });
   }
-  useEffect(() => {
-    load();
-  }, [load]);
-
   async function sair() {
     await fetch('/api/logout', { method: 'POST' });
     window.location.href = '/login';
   }
-  async function trocarSenha() {
-    const current = window.prompt('Senha atual:');
-    if (!current) return;
-    const next = window.prompt('Nova senha (mínimo 8 caracteres):');
-    if (!next) return;
-    const r = await fetch('/api/password', { method: 'POST', body: JSON.stringify({ current, next }) });
-    window.alert(r.ok ? 'Senha alterada.' : ((await r.json().catch(() => ({}))).error ?? 'Erro ao alterar.'));
+  async function trocarSenha(e: React.FormEvent) {
+    e.preventDefault();
+    const r = await fetch('/api/password', { method: 'POST', body: JSON.stringify(senha) });
+    const j = await r.json().catch(() => ({}));
+    setSenhaMsg({ ok: r.ok, texto: r.ok ? 'Senha alterada.' : (j.error ?? 'Erro ao alterar.') });
+    if (r.ok) setSenha({ current: '', next: '' });
   }
   async function connect() {
+    setMenu(false);
     const d = await fetch('/api/connect-token', { method: 'POST' }).then((r) => r.json());
     setToken(d.accessToken);
   }
@@ -71,136 +152,325 @@ export default function Home() {
     setBusy(false);
   }
 
-  const meses = Array.from(new Set(txs.map((t) => t.date.slice(0, 7)))).sort().reverse();
-  const lista = mes === 'todos' ? txs : txs.filter((t) => t.date.slice(0, 7) === mes);
-  const reais = lista.filter((t) => !INTERNA.has(t.category ?? ''));
+  const meses = useMemo(() => Array.from(new Set(txs.map((t) => t.date.slice(0, 7)))).sort().reverse(), [txs]);
+  const lista = useMemo(() => (mes === 'todos' ? txs : txs.filter((t) => t.date.slice(0, 7) === mes)), [txs, mes]);
+  const reais = useMemo(() => lista.filter((t) => !INTERNA.has(t.category ?? '')), [lista]);
   const entradas = reais.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0);
   const saidas = reais.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0);
+  const saldo = accounts.reduce((s, a) => s + a.balance, 0);
 
-  const porCategoria = Object.entries(
-    reais
-      .filter((t) => t.amount < 0)
-      .reduce<Record<string, number>>((acc, t) => {
-        const c = t.category ?? 'Sem categoria';
-        acc[c] = (acc[c] ?? 0) + -t.amount;
-        return acc;
-      }, {}),
-  ).sort((a, b) => b[1] - a[1]);
+  const porCategoria = useMemo(
+    () =>
+      Object.entries(
+        reais
+          .filter((t) => t.amount < 0)
+          .reduce<Record<string, number>>((acc, t) => {
+            const c = t.category ?? 'Sem categoria';
+            acc[c] = (acc[c] ?? 0) + -t.amount;
+            return acc;
+          }, {}),
+      ).sort((a, b) => b[1] - a[1]),
+    [reais],
+  );
+  const maiorGasto = porCategoria[0]?.[1] ?? 0;
+
+  const porDia = useMemo(() => {
+    const g = new Map<string, Tx[]>();
+    for (const t of lista) {
+      const k = t.date.slice(0, 10);
+      g.set(k, [...(g.get(k) ?? []), t]);
+    }
+    return Array.from(g.entries());
+  }, [lista]);
+
+  const card = 'rounded-2xl border border-line bg-card';
 
   return (
-    <main className="mx-auto max-w-4xl space-y-5 p-4 sm:space-y-6 sm:p-6">
-      <header className="space-y-3 sm:flex sm:items-center sm:justify-between sm:space-y-0">
-        <h1 className="text-2xl font-semibold">Axis Finance</h1>
-        <div className="grid grid-cols-2 gap-2 sm:flex">
-          <button onClick={connect} className="rounded bg-white px-3 py-2.5 text-sm font-medium text-black sm:py-1.5">
-            Conectar banco
+    <div className="mx-auto min-h-screen max-w-3xl px-4 pb-28 pt-5 sm:px-6">
+      {/* topo */}
+      <header className="flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <div className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-brand to-emerald-400 text-sm font-bold text-black">
+            A
+          </div>
+          <div className="leading-tight">
+            <p className="text-[15px] font-semibold">Axis Finance</p>
+            <p className="text-xs text-white/40">Santander</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => sync()}
+            disabled={busy}
+            aria-label="Sincronizar"
+            className="grid h-10 w-10 place-items-center rounded-xl border border-line bg-card text-white/80 active:scale-95"
+          >
+            <span className={busy ? 'animate-spin' : ''}>
+              <Icone d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5" />
+            </span>
           </button>
-          <button onClick={() => sync()} disabled={busy} className="rounded border px-3 py-2.5 text-sm sm:py-1.5">
-            {busy ? 'Sincronizando...' : 'Sincronizar'}
-          </button>
-          <button onClick={trocarSenha} className="rounded border px-3 py-2.5 text-sm sm:py-1.5">
-            Alterar senha
-          </button>
-          <button onClick={sair} className="rounded border px-3 py-2.5 text-sm sm:py-1.5">
-            Sair
+          <button
+            onClick={() => setMenu(true)}
+            aria-label="Menu"
+            className="grid h-10 w-10 place-items-center rounded-xl border border-line bg-card text-white/80 active:scale-95"
+          >
+            <Icone d="M4 7h16M4 12h16M4 17h16" />
           </button>
         </div>
       </header>
 
-      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <div className="col-span-2 rounded border p-3 sm:col-span-1">
-          <p className="text-sm opacity-60">Saldo total</p>
-          <p className="text-xl">{brl(accounts.reduce((s, a) => s + a.balance, 0))}</p>
-        </div>
-        <div className="rounded border p-3">
-          <p className="text-sm opacity-60">Entradas</p>
-          <p className="text-lg text-green-600 sm:text-xl">{brl(entradas)}</p>
-        </div>
-        <div className="rounded border p-3">
-          <p className="text-sm opacity-60">Saídas</p>
-          <p className="text-lg text-red-600 sm:text-xl">{brl(saidas)}</p>
-        </div>
-      </section>
-
-      <section>
-        <h2 className="mb-2 font-medium">Contas</h2>
-        {accounts.map((a) => (
-          <div key={a.id} className="flex items-baseline justify-between gap-3 border-b py-2">
-            <span className="min-w-0 break-words">
-              {a.name.trim()} <span className="opacity-50">({TIPO[a.type] ?? a.type})</span>
-            </span>
-            <span className="shrink-0">{brl(a.balance)}</span>
-          </div>
+      {/* período */}
+      <div className="no-scrollbar -mx-4 mt-5 flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+        {[['todos', 'Tudo'], ...meses.map((m) => [m, nomeMes(m)])].map(([k, label]) => (
+          <button
+            key={k}
+            onClick={() => setMes(k)}
+            className={`shrink-0 rounded-full px-4 py-2 text-sm transition ${
+              mes === k ? 'bg-white font-medium text-black' : 'border border-line bg-card text-white/60'
+            }`}
+          >
+            {label}
+          </button>
         ))}
-      </section>
-
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="text-sm opacity-60">Período</span>
-        <select value={mes} onChange={(e) => setMes(e.target.value)} className="rounded border bg-transparent px-2 py-2 text-sm sm:py-1">
-          <option value="todos">Todos os meses</option>
-          {meses.map((m) => (
-            <option key={m} value={m}>
-              {m.slice(5)}/{m.slice(0, 4)}
-            </option>
-          ))}
-        </select>
-        <span className="w-full text-xs opacity-50 sm:w-auto">totais excluem transferências entre suas contas</span>
       </div>
 
-      <section>
-        <h2 className="mb-2 font-medium">Gastos por categoria</h2>
-        {mes === 'todos' && <p className="mb-2 text-xs opacity-50">Escolha um mês para comparar com o orçamento mensal.</p>}
-        {porCategoria.map(([cat, valor]) => {
-          const limite = budgets[cat];
-          const pct = limite && mes !== 'todos' ? (valor / limite) * 100 : null;
-          return (
-            <div key={cat} className="border-b py-2 text-sm">
-              <div className="flex items-center justify-between gap-3">
-                <span className="min-w-0 break-words">{cat}</span>
-                <span className="flex shrink-0 items-center gap-2">
-                  <span className={pct !== null && pct > 100 ? 'text-red-600' : ''}>{brl(valor)}</span>
-                  <input
-                    key={`${cat}-${limite ?? ''}`}
-                    type="number"
-                    min="0"
-                    placeholder="orçamento"
-                    defaultValue={limite ?? ''}
-                    onBlur={(e) => {
-                      const v = Number(e.target.value) || 0;
-                      if (v !== (limite ?? 0)) setBudget(cat, v);
-                    }}
-                    inputMode="decimal"
-                    className="w-20 rounded border bg-transparent px-1 py-1 text-right sm:w-24"
-                  />
-                </span>
-              </div>
-              {pct !== null && (
-                <div className="mt-1 h-1.5 w-full rounded bg-gray-700">
-                  <div
-                    className={`h-1.5 rounded ${pct > 100 ? 'bg-red-600' : pct > 80 ? 'bg-yellow-500' : 'bg-green-600'}`}
-                    style={{ width: `${Math.min(pct, 100)}%` }}
-                  />
+      {/* saldo */}
+      <section className="fade-up mt-4 overflow-hidden rounded-3xl border border-line bg-gradient-to-br from-[#1a2147] via-card to-card p-5">
+        <p className="text-sm text-white/50">Saldo total</p>
+        {loading ? (
+          <div className="mt-2 h-10 w-48 animate-pulse rounded-lg bg-white/10" />
+        ) : (
+          <p className="num mt-1 text-4xl font-semibold">{brl(saldo)}</p>
+        )}
+        <div className="mt-5 grid grid-cols-2 gap-3">
+          <div className="rounded-2xl bg-black/25 p-3.5">
+            <div className="flex items-center gap-1.5 text-xs text-white/50">
+              <span className="grid h-5 w-5 place-items-center rounded-full bg-up/15 text-up">
+                <Icone d="M7 17 17 7M8 7h9v9" />
+              </span>
+              Entradas
+            </div>
+            <p className="num mt-1.5 text-[17px] font-medium text-up">{brl(entradas)}</p>
+          </div>
+          <div className="rounded-2xl bg-black/25 p-3.5">
+            <div className="flex items-center gap-1.5 text-xs text-white/50">
+              <span className="grid h-5 w-5 place-items-center rounded-full bg-down/15 text-down">
+                <Icone d="M7 7l10 10M17 8v9H8" />
+              </span>
+              Saídas
+            </div>
+            <p className="num mt-1.5 text-[17px] font-medium text-down">{brl(Math.abs(saidas))}</p>
+          </div>
+        </div>
+        <p className="mt-3 text-[11px] text-white/30">Não conta transferências entre suas contas.</p>
+      </section>
+
+      {/* abas */}
+      <div className="mt-5 grid grid-cols-2 rounded-2xl border border-line bg-card p-1">
+        {(
+          [
+            ['resumo', 'Resumo'],
+            ['transacoes', 'Transações'],
+          ] as const
+        ).map(([k, label]) => (
+          <button
+            key={k}
+            onClick={() => setAba(k)}
+            className={`rounded-xl py-2.5 text-sm transition ${aba === k ? 'bg-card-2 font-medium text-white' : 'text-white/50'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {aba === 'resumo' && (
+        <div className="fade-up mt-5 space-y-6">
+          {/* contas */}
+          <section>
+            <h2 className="mb-2.5 text-sm font-medium text-white/60">Contas</h2>
+            <div className="space-y-2">
+              {accounts.map((a) => (
+                <div key={a.id} className={`${card} flex items-center justify-between gap-3 p-3.5`}>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#ec0000]/15 text-lg">
+                      {a.type === 'CREDIT' ? '💳' : '🏦'}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">{a.name.trim()}</p>
+                      <p className="text-xs text-white/40">{TIPO[a.type] ?? a.type}</p>
+                    </div>
+                  </div>
+                  <p className="num shrink-0 text-sm font-medium">{brl(a.balance)}</p>
+                </div>
+              ))}
+              {!loading && accounts.length === 0 && (
+                <div className={`${card} p-6 text-center`}>
+                  <p className="text-sm text-white/60">Nenhuma conta conectada ainda.</p>
+                  <button onClick={connect} className="mt-3 rounded-xl bg-white px-4 py-2.5 text-sm font-medium text-black">
+                    Conectar banco
+                  </button>
                 </div>
               )}
             </div>
-          );
-        })}
-      </section>
+          </section>
 
-      <section>
-        <h2 className="mb-2 font-medium">Transações</h2>
-        {lista.map((t) => (
-          <div key={t.id} className="flex items-start justify-between gap-3 border-b py-2 text-sm">
-            <span className="min-w-0">
-              <span className="block break-words">{t.description}</span>
-              <span className="block text-xs opacity-50">
-                {new Date(t.date).toLocaleDateString('pt-BR')} · {t.category}
-              </span>
-            </span>
-            <span className={`shrink-0 ${t.amount < 0 ? 'text-red-600' : 'text-green-600'}`}>{brl(t.amount)}</span>
+          {/* categorias */}
+          <section>
+            <div className="mb-2.5 flex items-baseline justify-between">
+              <h2 className="text-sm font-medium text-white/60">Gastos por categoria</h2>
+              {mes === 'todos' && <span className="text-[11px] text-white/30">escolha um mês p/ orçamento</span>}
+            </div>
+            <div className={`${card} divide-y divide-line`}>
+              {porCategoria.map(([c, valor]) => {
+                const [nome, emoji] = cat(c);
+                const limite = budgets[c];
+                const pct = limite && mes !== 'todos' ? (valor / limite) * 100 : null;
+                const barra = pct !== null ? Math.min(pct, 100) : maiorGasto ? (valor / maiorGasto) * 100 : 0;
+                const cor = pct === null ? 'bg-brand' : pct > 100 ? 'bg-down' : pct > 80 ? 'bg-amber-400' : 'bg-up';
+                return (
+                  <div key={c} className="p-3.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-card-2 text-base">{emoji}</span>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium">{nome}</p>
+                          {pct !== null && (
+                            <p className={`text-xs ${pct > 100 ? 'text-down' : 'text-white/40'}`}>
+                              {Math.round(pct)}% de {brl(limite)}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <p className={`num text-sm font-medium ${pct !== null && pct > 100 ? 'text-down' : ''}`}>{brl(valor)}</p>
+                        <input
+                          key={`${c}-${limite ?? ''}`}
+                          type="number"
+                          min="0"
+                          inputMode="decimal"
+                          placeholder="meta"
+                          defaultValue={limite ?? ''}
+                          onBlur={(e) => {
+                            const v = Number(e.target.value) || 0;
+                            if (v !== (limite ?? 0)) setBudget(c, v);
+                          }}
+                          className="w-16 rounded-lg border border-line bg-card-2 px-2 py-1.5 text-right text-xs outline-none placeholder:text-white/25 focus:border-brand"
+                        />
+                      </div>
+                    </div>
+                    <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-white/5">
+                      <div className={`h-full rounded-full transition-all ${cor}`} style={{ width: `${barra}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+              {porCategoria.length === 0 && <p className="p-6 text-center text-sm text-white/40">Sem gastos neste período.</p>}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {aba === 'transacoes' && (
+        <div className="fade-up mt-5 space-y-5">
+          {porDia.map(([dia, itens]) => (
+            <section key={dia}>
+              <h3 className="mb-2 text-xs font-medium text-white/40 first-letter:uppercase">{rotuloDia(dia)}</h3>
+              <div className={`${card} divide-y divide-line`}>
+                {itens.map((t) => {
+                  const [nome, emoji] = cat(t.category);
+                  return (
+                    <div key={t.id} className="flex items-center justify-between gap-3 p-3.5">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-card-2 text-base">{emoji}</span>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium">{limpaDescricao(t.description)}</p>
+                          <p className="text-xs text-white/40">{nome}</p>
+                        </div>
+                      </div>
+                      <p className={`num shrink-0 text-sm font-medium ${t.amount < 0 ? 'text-white' : 'text-up'}`}>
+                        {t.amount > 0 ? '+' : ''}
+                        {brl(t.amount)}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+          {porDia.length === 0 && <p className="py-10 text-center text-sm text-white/40">Nenhuma transação.</p>}
+        </div>
+      )}
+
+      {/* menu inferior (sheet) */}
+      {menu && (
+        <div className="fixed inset-0 z-40 flex items-end bg-black/60 backdrop-blur-sm sm:items-center sm:justify-center" onClick={() => setMenu(false)}>
+          <div className="sheet-in w-full rounded-t-3xl border border-line bg-card p-4 pb-8 sm:max-w-sm sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-white/15 sm:hidden" />
+            {[
+              ['Conectar banco', 'M12 5v14M5 12h14', connect],
+              [
+                'Alterar senha',
+                'M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6z',
+                () => {
+                  setMenu(false);
+                  setSenhaMsg(null);
+                  setSenhaModal(true);
+                },
+              ],
+              ['Sair', 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10', sair],
+            ].map(([label, icone, fn]) => (
+              <button
+                key={label as string}
+                onClick={fn as () => void}
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left text-[15px] active:bg-white/5"
+              >
+                <span className="grid h-9 w-9 place-items-center rounded-xl bg-card-2 text-white/80">
+                  <Icone d={icone as string} />
+                </span>
+                {label as string}
+              </button>
+            ))}
           </div>
-        ))}
-      </section>
+        </div>
+      )}
+
+      {/* alterar senha */}
+      {senhaModal && (
+        <div className="fixed inset-0 z-50 flex items-end bg-black/60 backdrop-blur-sm sm:items-center sm:justify-center" onClick={() => setSenhaModal(false)}>
+          <form
+            onSubmit={trocarSenha}
+            onClick={(e) => e.stopPropagation()}
+            className="sheet-in w-full space-y-3 rounded-t-3xl border border-line bg-card p-5 pb-8 sm:max-w-sm sm:rounded-3xl"
+          >
+            <h3 className="text-lg font-semibold">Alterar senha</h3>
+            <input
+              type="password"
+              autoComplete="current-password"
+              placeholder="Senha atual"
+              value={senha.current}
+              onChange={(e) => setSenha({ ...senha, current: e.target.value })}
+              className="w-full rounded-xl border border-line bg-card-2 px-4 py-3 outline-none focus:border-brand"
+            />
+            <input
+              type="password"
+              autoComplete="new-password"
+              placeholder="Nova senha (mín. 8 caracteres)"
+              value={senha.next}
+              onChange={(e) => setSenha({ ...senha, next: e.target.value })}
+              className="w-full rounded-xl border border-line bg-card-2 px-4 py-3 outline-none focus:border-brand"
+            />
+            {senhaMsg && <p className={`text-sm ${senhaMsg.ok ? 'text-up' : 'text-down'}`}>{senhaMsg.texto}</p>}
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button type="button" onClick={() => setSenhaModal(false)} className="rounded-xl border border-line py-3 text-sm">
+                Fechar
+              </button>
+              <button disabled={!senha.current || senha.next.length < 8} className="rounded-xl bg-white py-3 text-sm font-medium text-black disabled:opacity-40">
+                Salvar
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {token && (
         <PluggyConnect
@@ -217,6 +487,6 @@ export default function Home() {
           onClose={() => setToken(null)}
         />
       )}
-    </main>
+    </div>
   );
 }
