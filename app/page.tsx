@@ -88,55 +88,55 @@ export default function Home() {
   ).sort((a, b) => b[1] - a[1]);
 
   return (
-    <main className="mx-auto max-w-4xl space-y-6 p-6">
-      <header className="flex items-center justify-between">
+    <main className="mx-auto max-w-4xl space-y-5 p-4 sm:space-y-6 sm:p-6">
+      <header className="space-y-3 sm:flex sm:items-center sm:justify-between sm:space-y-0">
         <h1 className="text-2xl font-semibold">Axis Finance</h1>
-        <div className="flex gap-2">
-          <button onClick={connect} className="rounded bg-black px-3 py-1.5 text-white">
+        <div className="grid grid-cols-2 gap-2 sm:flex">
+          <button onClick={connect} className="rounded bg-white px-3 py-2.5 text-sm font-medium text-black sm:py-1.5">
             Conectar banco
           </button>
-          <button onClick={() => sync()} disabled={busy} className="rounded border px-3 py-1.5">
+          <button onClick={() => sync()} disabled={busy} className="rounded border px-3 py-2.5 text-sm sm:py-1.5">
             {busy ? 'Sincronizando...' : 'Sincronizar'}
           </button>
-          <button onClick={trocarSenha} className="rounded border px-3 py-1.5">
+          <button onClick={trocarSenha} className="rounded border px-3 py-2.5 text-sm sm:py-1.5">
             Alterar senha
           </button>
-          <button onClick={sair} className="rounded border px-3 py-1.5">
+          <button onClick={sair} className="rounded border px-3 py-2.5 text-sm sm:py-1.5">
             Sair
           </button>
         </div>
       </header>
 
-      <section className="grid grid-cols-3 gap-3">
-        <div className="rounded border p-3">
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <div className="col-span-2 rounded border p-3 sm:col-span-1">
           <p className="text-sm opacity-60">Saldo total</p>
           <p className="text-xl">{brl(accounts.reduce((s, a) => s + a.balance, 0))}</p>
         </div>
         <div className="rounded border p-3">
           <p className="text-sm opacity-60">Entradas</p>
-          <p className="text-xl text-green-600">{brl(entradas)}</p>
+          <p className="text-lg text-green-600 sm:text-xl">{brl(entradas)}</p>
         </div>
         <div className="rounded border p-3">
           <p className="text-sm opacity-60">Saídas</p>
-          <p className="text-xl text-red-600">{brl(saidas)}</p>
+          <p className="text-lg text-red-600 sm:text-xl">{brl(saidas)}</p>
         </div>
       </section>
 
       <section>
         <h2 className="mb-2 font-medium">Contas</h2>
         {accounts.map((a) => (
-          <div key={a.id} className="flex justify-between border-b py-1.5">
-            <span>
+          <div key={a.id} className="flex items-baseline justify-between gap-3 border-b py-2">
+            <span className="min-w-0 break-words">
               {a.name.trim()} <span className="opacity-50">({TIPO[a.type] ?? a.type})</span>
             </span>
-            <span>{brl(a.balance)}</span>
+            <span className="shrink-0">{brl(a.balance)}</span>
           </div>
         ))}
       </section>
 
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="text-sm opacity-60">Período</span>
-        <select value={mes} onChange={(e) => setMes(e.target.value)} className="rounded border px-2 py-1 text-sm">
+        <select value={mes} onChange={(e) => setMes(e.target.value)} className="rounded border bg-transparent px-2 py-2 text-sm sm:py-1">
           <option value="todos">Todos os meses</option>
           {meses.map((m) => (
             <option key={m} value={m}>
@@ -144,7 +144,7 @@ export default function Home() {
             </option>
           ))}
         </select>
-        <span className="text-xs opacity-50">totais excluem transferências entre suas contas</span>
+        <span className="w-full text-xs opacity-50 sm:w-auto">totais excluem transferências entre suas contas</span>
       </div>
 
       <section>
@@ -154,10 +154,10 @@ export default function Home() {
           const limite = budgets[cat];
           const pct = limite && mes !== 'todos' ? (valor / limite) * 100 : null;
           return (
-            <div key={cat} className="border-b py-1.5 text-sm">
+            <div key={cat} className="border-b py-2 text-sm">
               <div className="flex items-center justify-between gap-3">
-                <span>{cat}</span>
-                <span className="flex items-center gap-2">
+                <span className="min-w-0 break-words">{cat}</span>
+                <span className="flex shrink-0 items-center gap-2">
                   <span className={pct !== null && pct > 100 ? 'text-red-600' : ''}>{brl(valor)}</span>
                   <input
                     key={`${cat}-${limite ?? ''}`}
@@ -169,7 +169,8 @@ export default function Home() {
                       const v = Number(e.target.value) || 0;
                       if (v !== (limite ?? 0)) setBudget(cat, v);
                     }}
-                    className="w-24 rounded border bg-transparent px-1 py-0.5 text-right"
+                    inputMode="decimal"
+                    className="w-20 rounded border bg-transparent px-1 py-1 text-right sm:w-24"
                   />
                 </span>
               </div>
@@ -189,12 +190,14 @@ export default function Home() {
       <section>
         <h2 className="mb-2 font-medium">Transações</h2>
         {lista.map((t) => (
-          <div key={t.id} className="flex justify-between border-b py-1.5 text-sm">
-            <span>
-              {new Date(t.date).toLocaleDateString('pt-BR')} · {t.description}{' '}
-              <span className="opacity-50">{t.category}</span>
+          <div key={t.id} className="flex items-start justify-between gap-3 border-b py-2 text-sm">
+            <span className="min-w-0">
+              <span className="block break-words">{t.description}</span>
+              <span className="block text-xs opacity-50">
+                {new Date(t.date).toLocaleDateString('pt-BR')} · {t.category}
+              </span>
             </span>
-            <span className={t.amount < 0 ? 'text-red-600' : 'text-green-600'}>{brl(t.amount)}</span>
+            <span className={`shrink-0 ${t.amount < 0 ? 'text-red-600' : 'text-green-600'}`}>{brl(t.amount)}</span>
           </div>
         ))}
       </section>
