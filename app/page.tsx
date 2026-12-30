@@ -24,10 +24,12 @@ export default function Home() {
   const [budgets, setBudgets] = useState<Record<string, number>>({});
 
   const load = useCallback(async () => {
-    const [d, b] = await Promise.all([
-      fetch('/api/data').then((r) => r.json()),
-      fetch('/api/budgets').then((r) => r.json()),
-    ]);
+    const [rd, rb] = await Promise.all([fetch('/api/data'), fetch('/api/budgets')]);
+    if (rd.status === 401) {
+      window.location.href = '/login';
+      return;
+    }
+    const [d, b] = await Promise.all([rd.json(), rb.json()]);
     setAccounts(d.accounts);
     setTxs(d.transactions);
     setBudgets(b);
@@ -46,6 +48,18 @@ export default function Home() {
     load();
   }, [load]);
 
+  async function sair() {
+    await fetch('/api/logout', { method: 'POST' });
+    window.location.href = '/login';
+  }
+  async function trocarSenha() {
+    const current = window.prompt('Senha atual:');
+    if (!current) return;
+    const next = window.prompt('Nova senha (mínimo 8 caracteres):');
+    if (!next) return;
+    const r = await fetch('/api/password', { method: 'POST', body: JSON.stringify({ current, next }) });
+    window.alert(r.ok ? 'Senha alterada.' : ((await r.json().catch(() => ({}))).error ?? 'Erro ao alterar.'));
+  }
   async function connect() {
     const d = await fetch('/api/connect-token', { method: 'POST' }).then((r) => r.json());
     setToken(d.accessToken);
@@ -83,6 +97,12 @@ export default function Home() {
           </button>
           <button onClick={() => sync()} disabled={busy} className="rounded border px-3 py-1.5">
             {busy ? 'Sincronizando...' : 'Sincronizar'}
+          </button>
+          <button onClick={trocarSenha} className="rounded border px-3 py-1.5">
+            Alterar senha
+          </button>
+          <button onClick={sair} className="rounded border px-3 py-1.5">
+            Sair
           </button>
         </div>
       </header>
