@@ -1,6 +1,6 @@
 import db from './db';
 
-type ContaRow = { id: string; item_id: string; name: string; type: string; balance: number; currency: string };
+type ContaRow = { id: string; item_id: string; name: string; type: string; balance: number; currency: string; credit_limit: number | null; available_credit: number | null };
 
 // "Banco Santander Pessoa Física" -> "Santander"; "Mercado Pago" -> "Mercado Pago"
 const limpaNome = (n: string) =>
@@ -12,7 +12,7 @@ const limpaNome = (n: string) =>
 
 // As conexões vêm todas como "MeuPluggy", então o banco é identificado pelo nome da conta corrente do item.
 export function carregarContas() {
-  const contas = db.prepare('SELECT id, item_id, name, type, balance, currency FROM accounts').all() as ContaRow[];
+  const contas = db.prepare('SELECT id, item_id, name, type, balance, currency, credit_limit, available_credit FROM accounts').all() as ContaRow[];
   const porItem = new Map<string, string>();
   for (const c of contas) {
     const base = contas.filter((x) => x.item_id === c.item_id);

@@ -10,7 +10,7 @@ import Chat from './_components/Chat';
 
 const PluggyConnect = dynamic(() => import('react-pluggy-connect').then((m) => m.PluggyConnect), { ssr: false });
 
-type Account = { id: string; name: string; type: string; balance: number; currency: string; banco: string };
+type Account = { id: string; name: string; type: string; balance: number; currency: string; banco: string; credit_limit: number | null; available_credit: number | null };
 type Tx = { id: string; date: string; description: string; amount: number; category: string | null; account: string; banco: string };
 
 const TIPO: Record<string, string> = { BANK: 'Conta', CREDIT: 'Cartão' };
@@ -287,7 +287,8 @@ export default function Home() {
             <h2 className="mb-2.5 text-sm font-medium text-white/60">Contas</h2>
             <div className="space-y-2">
               {contasB.map((a) => (
-                <div key={a.id} className={`${card} flex items-center justify-between gap-3 p-3.5`}>
+                <div key={a.id} className="space-y-1">
+                <div className={`${card} flex items-center justify-between gap-3 p-3.5`}>
                   <div className="flex min-w-0 items-center gap-3">
                     <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#ec0000]/15 text-lg">
                       {a.type === 'CREDIT' ? '💳' : '🏦'}
@@ -301,10 +302,27 @@ export default function Home() {
                             : 'Conta corrente'
                           : a.name.trim()}
                       </p>
-                      <p className="text-xs text-white/40">{a.banco}</p>
+                      <p className="text-xs text-white/40">
+                        {a.banco}
+                        {a.type === 'CREDIT' && a.credit_limit ? ` · limite ${brl(a.credit_limit)}` : ''}
+                      </p>
                     </div>
                   </div>
-                  <p className="num shrink-0 text-sm font-medium">{brl(a.balance)}</p>
+                  <p className="num shrink-0 text-sm font-medium">{a.type === 'CREDIT' && a.credit_limit ? `${brl(a.balance)} usado` : brl(a.balance)}</p>
+                </div>
+                {a.type === 'CREDIT' && a.credit_limit ? (
+                  <div className="-mt-1 px-3.5 pb-1">
+                    <div className="h-1.5 overflow-hidden rounded-full bg-white/5">
+                      <div
+                        className={`h-full rounded-full ${a.balance / a.credit_limit > 0.9 ? 'bg-down' : a.balance / a.credit_limit > 0.7 ? 'bg-amber-400' : 'bg-brand'}`}
+                        style={{ width: `${Math.min((a.balance / a.credit_limit) * 100, 100)}%` }}
+                      />
+                    </div>
+                    <p className="mt-1 text-[11px] text-white/30">
+                      Disponível {brl(a.available_credit ?? a.credit_limit - a.balance)} · o banco não envia as compras do cartão; lance pelo chat (aba IA) mandando a fatura.
+                    </p>
+                  </div>
+                ) : null}
                 </div>
               ))}
               {!loading && contasB.length === 0 && (

@@ -25,4 +25,16 @@ CREATE TABLE IF NOT EXISTS ai_summaries (month TEXT PRIMARY KEY, text TEXT NOT N
 CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date);
 `);
 
+// migração: limite do cartão (bancos criados antes não têm essas colunas)
+const colunas = (db.prepare('PRAGMA table_info(accounts)').all() as { name: string }[]).map((c) => c.name);
+for (const c of ['credit_limit', 'available_credit']) {
+  if (colunas.includes(c)) continue;
+  try {
+    db.exec(`ALTER TABLE accounts ADD COLUMN ${c} REAL`);
+  } catch (e) {
+    // outro processo (ex.: workers do build) criou a coluna primeiro
+    if (!/duplicate column/i.test(String(e))) throw e;
+  }
+}
+
 export default db;

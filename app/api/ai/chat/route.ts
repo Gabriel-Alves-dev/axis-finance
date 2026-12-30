@@ -51,6 +51,29 @@ const TOOLS = [
     },
     ['descricao', 'valor', 'data', 'categoria'],
   ),
+  fn(
+    'registrar_gastos_lote',
+    'Lança VÁRIOS gastos de uma vez (fatura de cartão, lista de compras em dinheiro). Mesma regra do registrar_gasto_manual: a 1ª chamada (sem confirmado) devolve a prévia e o que seria ignorado por já existir; só chame com confirmado=true depois de o usuário ver a lista e aprovar, em uma mensagem sem anexo. Use o nome do cartão/banco em origem quando souber (ex.: "Cartão Mercado Pago").',
+    {
+      itens: {
+        type: 'array',
+        description: 'até 60 itens',
+        items: {
+          type: 'object',
+          properties: {
+            descricao: { type: 'string' },
+            valor: { type: 'number', description: 'positivo' },
+            data: { type: 'string', description: 'YYYY-MM-DD' },
+            categoria: { type: 'string' },
+          },
+          required: ['descricao', 'valor', 'data', 'categoria'],
+        },
+      },
+      origem: { type: 'string', description: 'ex.: Cartão Mercado Pago' },
+      confirmado: { type: 'boolean' },
+    },
+    ['itens'],
+  ),
   fn('remover_gasto_manual', 'Remove um lançamento manual feito por este chat (nunca transações do banco). Informe o texto da descrição.', { texto: { type: 'string' } }, ['texto']),
   fn('guardar_na_meta', 'Soma um valor guardado a uma meta existente (procura pelo nome).', { nome: { type: 'string' }, valor: { type: 'number' } }, ['nome', 'valor']),
 ];
@@ -69,15 +92,23 @@ Você tem ferramentas para consultar e alterar os dados reais dele. Regras:
 - Se o pedido do usuário for claro, EXECUTE com a ferramenta, sem pedir confirmação. Pergunte antes só se o pedido for ambíguo ou se a ferramenta devolver precisaConfirmar (use confirmado=true apenas após o usuário aprovar).
 - Use apenas categorias existentes. Só crie categoria nova se o usuário pedir explicitamente. A categoria "Entre contas" é ignorada nos totais (use para transferências entre contas dele).
 - Você pode receber fotos e PDFs (nota fiscal, comprovante, fatura, boleto, contrato). Descreva em poucas linhas o que leu (estabelecimento, valor, data) e, se for um gasto que o banco não mostra, proponha lançar com registrar_gasto_manual. NUNCA lance na mesma resposta em que o anexo chegou: mostre a leitura, pergunte se está certo e só lance depois que o usuário aprovar (confirmado=true). Se o valor ou a data estiverem ilegíveis, pergunte em vez de chutar. Antes de lançar, confira com buscar_transacoes se o mesmo gasto já não veio do banco (mesmo valor e data próxima) para não duplicar.
+- Aprovação: se na sua mensagem anterior você já mostrou a lista/prévia e perguntou se podia lançar, e o usuário respondeu aprovando (sim, pode, lança, ok), chame IMEDIATAMENTE a ferramenta com confirmado=true e os mesmos itens. Não repita a prévia nem pergunte de novo.
+- Cartão do Mercado Pago: o banco não envia as compras dele. Se o usuário mandar a fatura/print dele, liste os itens lidos, informe o total e use registrar_gastos_lote (origem "Cartão Mercado Pago") após a aprovação. Ignore da fatura linhas de pagamento da própria fatura e juros/encargos só se o usuário pedir; avise quando o total lido não bater com o total da fatura.
 - Lançamentos manuais (os que foram lançados por este chat, marcados "manual") PODEM ser removidos: quando o usuário pedir para desfazer ou remover um deles, chame remover_gasto_manual com um trecho da descrição. Só recuse (dizendo que é pela tela) se o pedido for apagar metas ou transações que vieram do banco.
 Categorias disponíveis: ${lista}.`;
 };
 
 type Args = Record<string, unknown>;
+type Ctx = { temAnexo: boolean; req: string; ultimaFala: string };
+
+// prévias de lote aguardando aprovação (em memória; some se o servidor reiniciar, aí a prévia é refeita)
+const g = globalThis as unknown as { __pendentes?: Map<string, { req: string; em: number }> };
+const pendentes = (g.__pendentes ??= new Map());
+const APROVA = /\b(sim|pode|podes|lanca|lance|lancar|ok|okay|confirm\w*|isso|manda|mande|vai|claro|certo|positivo|beleza|fechado|aprovo|aprovado)\b/;
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const num = (v: unknown) => Number(v) || 0;
 
-function executar(nome: string, a: Args, contexto: { temAnexo: boolean }): { dados: unknown; acao?: string; mudou?: boolean } {
+function executar(nome: string, a: Args, contexto: Ctx): { dados: unknown; acao?: string; mudou?: boolean } {
   const { mes: mesAtual } = agora();
   switch (nome) {
     case 'ver_painel': {
@@ -162,6 +193,50 @@ function executar(nome: string, a: Args, contexto: { temAnexo: boolean }): { dad
       );
       return { dados: { ok: true }, acao: `Lançado: ${resumo.descricao} · R$ ${valor.toFixed(2)} · ${resumo.categoria}`, mudou: true };
     }
+    case 'registrar_gastos_lote': {
+      const brutos = Array.isArray(a.itens) ? (a.itens as Args[]).slice(0, 60) : [];
+      const origem = str(a.origem).trim().slice(0, 40);
+      const validos: { descricao: string; valor: number; data: string; cat: string }[] = [];
+      const invalidos: string[] = [];
+      for (const it of brutos) {
+        const cat = resolveCategoria(str(it.categoria));
+        const valor = Math.abs(num(it.valor));
+        if (!str(it.descricao).trim() || valor <= 0 || !cat || !/^\d{4}-\d{2}-\d{2}$/.test(str(it.data))) invalidos.push(str(it.descricao) || '(sem descrição)');
+        else validos.push({ descricao: (origem ? `${origem} · ` : '') + str(it.descricao).trim(), valor, data: str(it.data), cat });
+      }
+      if (validos.length === 0) return { dados: { erro: 'Nenhum item válido (precisa de descrição, valor, data YYYY-MM-DD e categoria existente).', invalidos } };
+
+      // já lançados antes (mesma descrição, data e valor) são ignorados, para não duplicar a mesma fatura
+      const existentes = new Set(
+        (db.prepare("SELECT description, substr(date,1,10) d, amount FROM transactions WHERE id LIKE 'manual-%'").all() as { description: string; d: string; amount: number }[]).map((t) => `${semAcento(t.description)}|${t.d}|${-t.amount}`),
+      );
+      const novos = validos.filter((v) => !existentes.has(`${semAcento(v.descricao)}|${v.data}|${v.valor}`));
+      const repetidos = validos.length - novos.length;
+      const total = Math.round(novos.reduce((s, v) => s + v.valor, 0) * 100) / 100;
+      const previa = novos.slice(0, 60).map((v) => `${v.data} ${v.descricao} R$ ${v.valor.toFixed(2)} (${rotulo(v.cat)})`);
+
+      // confirmação imposta aqui: a prévia precisa ter sido gerada em uma requisição ANTERIOR, com a mesma lista,
+      // e a mensagem atual do usuário precisa ser uma aprovação, sem anexo novo
+      const hash = novos.map((v) => `${v.data}|${v.valor}`).sort().join(';');
+      const pend = pendentes.get(hash);
+      const aprovado = !contexto.temAnexo && !!pend && pend.req !== contexto.req && Date.now() - pend.em < 30 * 60_000 && APROVA.test(semAcento(contexto.ultimaFala));
+      if (!aprovado) {
+        pendentes.set(hash, { req: contexto.req, em: Date.now() });
+        return { dados: { precisaConfirmar: true, itens: novos.length, total, jaLancadosIgnorados: repetidos, invalidos, previa, mensagem: 'Mostre a lista e o total ao usuário e pergunte se pode lançar. Não diga que já lançou. Quando o usuário aprovar na próxima mensagem, chame ESTA MESMA ferramenta de novo com os mesmos itens e confirmado=true (não mostre a prévia outra vez).' } };
+      }
+      pendentes.delete(hash);
+      if (novos.length === 0) return { dados: { ok: true, lancados: 0, jaLancadosIgnorados: repetidos } };
+      const ins = db.prepare('INSERT INTO transactions (id, account_id, date, description, amount, type, category) VALUES (?,?,?,?,?,?,?)');
+      db.exec('BEGIN');
+      try {
+        for (const v of novos) ins.run(`manual-${randomUUID()}`, 'manual', `${v.data}T12:00:00.000Z`, v.descricao, -v.valor, 'DEBIT', v.cat);
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+      return { dados: { ok: true, lancados: novos.length, total, jaLancadosIgnorados: repetidos }, acao: `${novos.length} gastos lançados (R$ ${total.toFixed(2)})${repetidos ? `, ${repetidos} já existiam` : ''}`, mudou: true };
+    }
     case 'remover_gasto_manual': {
       const alvo = semAcento(str(a.texto));
       const achadas = (db.prepare("SELECT id, description, amount FROM transactions WHERE id LIKE 'manual-%'").all() as { id: string; description: string; amount: number }[]).filter((t) => alvo.length >= 3 && semAcento(t.description).includes(alvo));
@@ -198,7 +273,7 @@ export async function POST(req: Request) {
     else if (x.type === 'pdf') partes.push({ type: 'file', file: { filename: (x.name ?? 'documento.pdf').slice(0, 80), file_data: `data:application/pdf;base64,${x.data.replace(/^data:application\/pdf;base64,/, '')}` } });
     else return Response.json({ error: 'Tipo de arquivo não suportado (use foto ou PDF).' }, { status: 415 });
   }
-  const contexto = { temAnexo: partes.length > 0 };
+  const contexto: Ctx = { temAnexo: partes.length > 0, req: randomUUID(), ultimaFala: String(historico[historico.length - 1].content ?? '') };
   if (contexto.temAnexo) {
     const ultimo = historico[historico.length - 1];
     historico[historico.length - 1] = { role: 'user', content: [{ type: 'text', text: String(ultimo.content || 'Veja este anexo.') }, ...partes] };
