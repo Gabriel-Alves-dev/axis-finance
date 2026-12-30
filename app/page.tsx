@@ -10,8 +10,8 @@ import Chat from './_components/Chat';
 
 const PluggyConnect = dynamic(() => import('react-pluggy-connect').then((m) => m.PluggyConnect), { ssr: false });
 
-type Account = { id: string; name: string; type: string; balance: number; currency: string };
-type Tx = { id: string; date: string; description: string; amount: number; category: string | null; account: string };
+type Account = { id: string; name: string; type: string; balance: number; currency: string; banco: string };
+type Tx = { id: string; date: string; description: string; amount: number; category: string | null; account: string; banco: string };
 
 const TIPO: Record<string, string> = { BANK: 'Conta', CREDIT: 'Cartão' };
 // transferências entre as próprias contas não são receita nem gasto
@@ -54,6 +54,8 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [mes, setMes] = useState('todos');
+  const [banco, setBanco] = useState('todos');
+  const [bancos, setBancos] = useState<string[]>([]);
   const [aba, setAba] = useState<'hoje' | 'metas' | 'ia' | 'resumo' | 'transacoes'>('hoje');
   const [budgets, setBudgets] = useState<Record<string, number>>({});
   const [menu, setMenu] = useState(false);
@@ -70,6 +72,7 @@ export default function Home() {
     const [d, b] = await Promise.all([rd.json(), rb.json()]);
     setAccounts(d.accounts);
     setTxs(d.transactions);
+    setBancos(d.bancos ?? []);
     setBudgets(b);
     setLoading(false);
   }, []);
@@ -109,12 +112,19 @@ export default function Home() {
     setBusy(false);
   }
 
-  const meses = useMemo(() => Array.from(new Set(txs.map((t) => t.date.slice(0, 7)))).sort().reverse(), [txs]);
-  const lista = useMemo(() => (mes === 'todos' ? txs : txs.filter((t) => t.date.slice(0, 7) === mes)), [txs, mes]);
+  // o filtro de banco só vale no Resumo e no Extrato; Hoje, Metas e IA olham tudo
+  const filtraBanco = aba === 'resumo' || aba === 'transacoes';
+  const bancoAtivo = filtraBanco ? banco : 'todos';
+  const txsB = useMemo(() => (bancoAtivo === 'todos' ? txs : txs.filter((t) => t.banco === bancoAtivo)), [txs, bancoAtivo]);
+  const contasB = useMemo(() => (bancoAtivo === 'todos' ? accounts : accounts.filter((a) => a.banco === bancoAtivo)), [accounts, bancoAtivo]);
+  const meses = useMemo(() => Array.from(new Set(txsB.map((t) => t.date.slice(0, 7)))).sort().reverse(), [txsB]);
+  const lista = useMemo(() => (mes === 'todos' ? txsB : txsB.filter((t) => t.date.slice(0, 7) === mes)), [txsB, mes]);
   const reais = useMemo(() => lista.filter((t) => !INTERNA.has(t.category ?? '')), [lista]);
   const entradas = reais.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0);
   const saidas = reais.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0);
-  const saldo = accounts.reduce((s, a) => s + a.balance, 0);
+  // cartão não é dinheiro disponível: fica fora do saldo
+  const saldo = contasB.filter((a) => a.type !== 'CREDIT').reduce((s, a) => s + a.balance, 0);
+  const cartoes = contasB.filter((a) => a.type === 'CREDIT').reduce((s, a) => s + a.balance, 0);
 
   const porCategoria = useMemo(
     () =>
@@ -152,7 +162,7 @@ export default function Home() {
           </div>
           <div className="leading-tight">
             <p className="text-[15px] font-semibold">Axis Finance</p>
-            <p className="text-xs text-white/40">Santander</p>
+            <p className="text-xs text-white/40">{bancos.length > 1 ? `${bancos.length} bancos` : (bancos[0] ?? 'Conecte um banco')}</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -176,6 +186,26 @@ export default function Home() {
         </div>
       </header>
 
+      {/* banco */}
+      {bancos.length > 1 && filtraBanco && (
+        <div className="no-scrollbar -mx-4 mt-5 flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+          {['todos', ...bancos].map((b) => (
+            <button
+              key={b}
+              onClick={() => {
+                setBanco(b);
+                setMes('todos');
+              }}
+              className={`shrink-0 rounded-xl px-3.5 py-2 text-sm transition ${
+                banco === b ? 'border border-brand bg-brand/15 font-medium text-white' : 'border border-line bg-card text-white/60'
+              }`}
+            >
+              {b === 'todos' ? 'Todos os bancos' : b}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* período */}
       {(aba === 'resumo' || aba === 'transacoes') && (
       <div className="no-scrollbar -mx-4 mt-5 flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:px-0">
@@ -195,12 +225,13 @@ export default function Home() {
 
       {/* saldo */}
       <section className={`fade-up mt-4 overflow-hidden rounded-3xl border border-line bg-gradient-to-br from-[#1a2147] via-card to-card p-5 ${aba === 'ia' ? 'hidden' : ''}`}>
-        <p className="text-sm text-white/50">Saldo total</p>
+        <p className="text-sm text-white/50">{bancoAtivo === 'todos' ? 'Saldo total' : `Saldo · ${bancoAtivo}`}</p>
         {loading ? (
           <div className="mt-2 h-10 w-48 animate-pulse rounded-lg bg-white/10" />
         ) : (
           <p className="num mt-1 text-4xl font-semibold">{brl(saldo)}</p>
         )}
+        {cartoes !== 0 && <p className="mt-1 text-xs text-white/40">+ {brl(cartoes)} em cartão (fora do saldo)</p>}
         <div className="mt-5 grid grid-cols-2 gap-3">
           <div className="rounded-2xl bg-black/25 p-3.5">
             <div className="flex items-center gap-1.5 text-xs text-white/50">
@@ -255,21 +286,28 @@ export default function Home() {
           <section>
             <h2 className="mb-2.5 text-sm font-medium text-white/60">Contas</h2>
             <div className="space-y-2">
-              {accounts.map((a) => (
+              {contasB.map((a) => (
                 <div key={a.id} className={`${card} flex items-center justify-between gap-3 p-3.5`}>
                   <div className="flex min-w-0 items-center gap-3">
                     <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#ec0000]/15 text-lg">
                       {a.type === 'CREDIT' ? '💳' : '🏦'}
                     </div>
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">{a.name.trim()}</p>
-                      <p className="text-xs text-white/40">{TIPO[a.type] ?? a.type}</p>
+                      <p className="truncate text-sm font-medium">
+                        {/* quando o nome é só o do banco, o tipo da conta é a informação útil */}
+                        {a.name.replace(/^banco\s+/i, '').replace(/\s+pessoa\s+f[ií]sica.*$/i, '').trim() === a.banco
+                          ? a.type === 'CREDIT'
+                            ? 'Cartão de crédito'
+                            : 'Conta corrente'
+                          : a.name.trim()}
+                      </p>
+                      <p className="text-xs text-white/40">{a.banco}</p>
                     </div>
                   </div>
                   <p className="num shrink-0 text-sm font-medium">{brl(a.balance)}</p>
                 </div>
               ))}
-              {!loading && accounts.length === 0 && (
+              {!loading && contasB.length === 0 && (
                 <div className={`${card} p-6 text-center`}>
                   <p className="text-sm text-white/60">Nenhuma conta conectada ainda.</p>
                   <button onClick={connect} className="mt-3 rounded-xl bg-white px-4 py-2.5 text-sm font-medium text-black">
